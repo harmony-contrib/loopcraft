@@ -35,7 +35,7 @@ mod system_settings;
 /// decides (`craft-window`: the desktop's frame where the compositor draws one, LoopCraft's on
 /// GNOME's Wayland session); `LOOPCRAFT_TITLEBAR=app` or `=system` overrides it.
 fn custom_chrome() -> bool {
-    if cfg!(any(target_os = "macos", target_os = "windows")) {
+    if cfg!(any(target_os = "macos", target_os = "windows", target_env = "ohos")) {
         return cfg!(target_os = "windows");
     }
     !craft_window::Choice::probe(craft_window::Prefix::new("LOOPCRAFT")).frame().decorations()

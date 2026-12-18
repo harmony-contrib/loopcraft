@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::theme::{self as t, font, line};
 use crate::widgets::{self, Icon};
-use crate::{FileDialog, LoopcraftApp};
+use crate::{FileDialog, FileDialogTarget, LoopcraftApp};
 
 const SIZE: egui::Vec2 = vec2(1000.0, 560.0);
 const PAD: f32 = 10.0;
@@ -1000,7 +1000,7 @@ fn batch_window(app: &mut LoopcraftApp, ctx: &egui::Context, workspace: Rect, fr
             "Choose…",
             false,
             "Choose the folder the processed files go into: never the folder they come from",
-        ) && let Some(path) = app.pick(FileDialog::ExportFolder)
+        ) && let Some(path) = app.pick_or_start(FileDialog::ExportFolder, FileDialogTarget::AudioBatchOut)
         {
             batch.out = path;
         }

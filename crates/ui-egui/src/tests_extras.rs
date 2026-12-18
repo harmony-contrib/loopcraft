@@ -247,15 +247,13 @@ fn a_delete_tool_drag_takes_the_group_and_a_right_button_drag_the_clip() {
 /// A batch of input as a window hands it over, each click and drag in it taken in turn; before
 /// each frame after the first, `between`.
 fn batch(rig: &mut Rig, events: Vec<egui::Event>, mut between: impl FnMut(&mut Rig)) {
-    let mut events = rig.h.state_mut().pace_input(events);
+    rig.h.input_mut().events.extend(events);
     loop {
-        rig.h.input_mut().events.extend(events);
         rig.h.step();
         if !rig.app().input_waits() {
             break;
         }
         between(rig);
-        events = rig.h.state_mut().pace_input(Vec::new());
     }
     rig.frames(3);
 }

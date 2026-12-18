@@ -13,7 +13,7 @@ use loopcraft_project::{ClipSource, ParamDesc, Plugin, PluginKind, Project, STEP
 use serde_json::{Value, json};
 
 use crate::theme::{self as t, font};
-use crate::{FileDialog, LoopcraftApp, plugin, widgets};
+use crate::{FileDialog, FileDialogTarget, LoopcraftApp, plugin, widgets};
 
 const PAD: egui::Vec2 = vec2(58.0, 44.0);
 const GAP: f32 = 4.0;
@@ -154,7 +154,7 @@ pub(crate) fn section(app: &mut LoopcraftApp, ui: &mut Ui, rect: Rect, channel: 
                 params
             });
             if widgets::menu_item(app, ui, &menu, "load", "Load…", true)
-                && let Some(path) = app.pick(FileDialog::ImportAudio)
+                && let Some(path) = app.pick_or_start(FileDialog::ImportAudio, FileDialogTarget::PadLoad { channel, pad })
             {
                 asked = Some(("pads.load", here(json!({"path": path}))));
             }
@@ -233,7 +233,7 @@ fn sample(app: &mut LoopcraftApp, ui: &mut Ui, wave: Rect, channel: usize, plugi
     let title = format!("{}  {}", pad + 1, std::path::Path::new(file).file_name().and_then(|name| name.to_str()).unwrap_or(""));
     p.with_clip_rect(inner).text(wave.left_top() + vec2(5.0, 3.0), Align2::LEFT_TOP, title, font(10.0), t::ACCENT());
     if resp.clicked()
-        && let Some(path) = app.pick(FileDialog::ImportAudio)
+        && let Some(path) = app.pick_or_start(FileDialog::ImportAudio, FileDialogTarget::PadLoad { channel, pad })
     {
         app.exec("pads.load", json!({"channel": channel, "pad": pad, "path": path}));
     }

@@ -34,11 +34,6 @@ const SETTLE_FRAMES: usize = 24;
 
 fn settle(h: &mut Harness<'_, LoopcraftApp>) {
     for _ in 0..SETTLE_FRAMES {
-        // kittest doesn't call `raw_input_hook`; feed the app's synthetic input ourselves. A frame's
-        // events go in together: queued one by one, the harness gives each a frame of its own,
-        // which pulls the two clicks of a double-click too far apart.
-        let events = h.state_mut().take_synthetic_input();
-        h.input_mut().events.extend(events);
         h.step();
     }
 }

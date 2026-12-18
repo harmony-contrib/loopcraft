@@ -695,17 +695,17 @@ fn a_dropped_project_a_backup_and_a_recent_project_ask_about_unsaved_work_first(
 
     // A project dropped on the window: Cancel leaves everything, Don't save opens it.
     dirty(&mut rig);
-    rig.h.state_mut().open_file(&at("first.loopproj"), "project");
+    rig.h.state_mut().open_file_kind(&at("first.loopproj"), "project");
     rig.frames(3);
     assert!(rig.has("confirm.save") && rig.has("confirm.dontsave") && tempo(&rig) == 77.0);
     rig.key("Escape");
     assert!(!rig.has("confirm.cancel") && tempo(&rig) == 77.0 && rig.app().session.dirty);
-    rig.h.state_mut().open_file(&at("first.loopproj"), "project");
+    rig.h.state_mut().open_file_kind(&at("first.loopproj"), "project");
     rig.frames(3);
     rig.click("confirm.dontsave");
     assert_eq!((tempo(&rig), rig.app().session.path.clone(), rig.app().session.dirty), (100.0, Some(at("first.loopproj")), false), "{}", rig.app().status);
     // With nothing to lose it opens at once.
-    rig.h.state_mut().open_file(&at("second.loopproj"), "project");
+    rig.h.state_mut().open_file_kind(&at("second.loopproj"), "project");
     rig.frames(3);
     assert!(!rig.has("confirm.cancel") && tempo(&rig) == 111.0);
 

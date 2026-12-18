@@ -21,6 +21,8 @@ should_implement_trait = "allow"
 
 [dependencies]
 loopcraft-project = { workspace = true }
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
 loopcraft-audio = { workspace = true }
 loopcraft-engine = { workspace = true }
 # The CLAP interface as Rust types (MIT OR Apache-2.0), and loading a plugin's library (ISC).
@@ -32,7 +34,7 @@ log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(all(unix, not(target_env = "ohos")))'.dependencies]
 # Raising the open-files limit plugins share with the app, and polling the files a VST3 editor's
 # run loop watches (MIT OR Apache-2.0).
 libc = "0.2"
@@ -47,7 +49,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 # Editor windows and the crash guard's exception codes.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
 
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_env = "ohos")))'.dependencies]
 # Editor windows on X11 (MIT OR Apache-2.0), in the tree already through winit.
 x11rb = { version = "0.13", default-features = false }
 

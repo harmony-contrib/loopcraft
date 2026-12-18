@@ -190,10 +190,35 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
     let proportional = fonts.families.entry(egui::FontFamily::Proportional).or_default();
     proportional.extend(CRAFT_FONTS.iter().map(EmbeddedFace::name));
-    let fallback = proportional.clone();
-    proportional.insert(0, "label".into());
+    #[cfg(target_env = "ohos")]
+    install_ohos_fonts(&mut fonts);
+    let fallback = fonts.families.entry(egui::FontFamily::Proportional).or_default().clone();
+    fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "label".into());
     fonts.families.insert(egui::FontFamily::Name("display".into()), std::iter::once("display".to_string()).chain(fallback).collect());
     ctx.set_fonts(fonts);
+}
+
+/// Loads HarmonyOS system CJK and sans fallback fonts so Chinese text renders cleanly without tofu boxes.
+#[cfg(target_env = "ohos")]
+fn install_ohos_fonts(fonts: &mut egui::FontDefinitions) {
+    const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
+    const CANDIDATES: &[(&str, &str)] = &[
+        ("ohos-sans-sc", "/system/fonts/HarmonyOS_Sans_SC.ttf"),
+        ("ohos-sans-tc", "/system/fonts/HarmonyOS_Sans_TC.ttf"),
+        ("ohos-sans", "/system/fonts/HarmonyOS_Sans.ttf"),
+        ("ohos-noto-cjk", "/system/fonts/NotoSansCJK-Regular.ttc"),
+    ];
+    for &(name, path) in CANDIDATES {
+        let Ok(meta) = std::fs::metadata(path) else { continue };
+        if !meta.is_file() || meta.len() > MAX_FONT_BYTES {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(name.into());
+        }
+    }
 }
 
 /// Applies the active theme to egui's own widgets (menus, windows, scroll bars).

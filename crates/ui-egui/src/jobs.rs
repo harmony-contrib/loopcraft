@@ -128,8 +128,8 @@ pub(crate) fn show(app: &mut LoopcraftApp, ctx: &egui::Context, workspace: Rect)
                 }
                 Err(why) => (format!("{} failed", ended.label), t::RECORD(), why.clone(), None),
             };
-            // The web build has no file manager to show anything in.
-            let file = file.filter(|_| !cfg!(target_arch = "wasm32"));
+            // Hosts without a file manager (web, or OpenHarmony without a reveal hook) omit reveal.
+            let file = file.filter(|_| app.can_reveal_files());
             let (top, text, bottom) = lines(row, if file.is_some() { 204.0 } else { 64.0 });
             widgets::hit(app, ui, &id, top, Sense::hover(), &detail);
             widgets::label(&p, top, &title, 12.0, color);
@@ -145,9 +145,8 @@ pub(crate) fn show(app: &mut LoopcraftApp, ctx: &egui::Context, workspace: Rect)
                     false,
                     "Open the folder with the file selected",
                 )
-                && let Err(e) = browser::reveal(file)
             {
-                app.status = format!("{}: {e}", browser::REVEAL);
+                app.reveal_file(file);
             }
             if widgets::text_button(app, ui, &format!("{id}.dismiss"), key(bottom, 0.0, 64.0), "Dismiss", false, "Take this notice away") {
                 dismissed = Some(ended.id);

@@ -642,7 +642,7 @@ fn tools_menu(app: &mut LoopcraftApp, ui: &mut Ui, grid: u32, scale: Option<(u8,
 
 fn tool_items(app: &mut LoopcraftApp, ui: &mut Ui, grid: u32, scale: Option<(u8, &str)>) -> Option<Pick> {
     let mut pick = None;
-    let can_export = app.picker.is_some();
+    let can_export = app.can_pick_files();
     let has_range = app.session.view.piano.range.is_some();
     for (id, label, command, params) in [
         ("insertSpace", "Insert space", "pianoRoll.insertSpace", json!({})),
@@ -2617,18 +2617,15 @@ mod tests {
     /// A batch of input as a window hands it over, each click and drag in it taken in turn; before
     /// each frame after the first, `between`.
     fn batch_with(h: &mut Harness<'_, LoopcraftApp>, events: Vec<egui::Event>, mut between: impl FnMut(&mut Harness<'_, LoopcraftApp>)) {
-        let mut events = h.state_mut().pace_input(events);
+        h.input_mut().events.extend(events);
         loop {
-            h.input_mut().events.extend(events);
             h.step();
             if !h.state().input_waits() {
                 break;
             }
             between(h);
-            events = h.state_mut().pace_input(Vec::new());
         }
         // The frames after it take no input, as a window's would.
-        h.state_mut().pace_input(Vec::new());
         h.run_steps(2);
     }
 

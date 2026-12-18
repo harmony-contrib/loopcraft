@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::export::Rows;
 use crate::theme as t;
 use crate::widgets;
-use crate::{Confirm, FileDialog, LoopcraftApp};
+use crate::{Confirm, FileDialog, FileDialogTarget, LoopcraftApp};
 
 const SIZE: egui::Vec2 = vec2(500.0, 314.0);
 const PAD: f32 = 12.0;
@@ -170,7 +170,7 @@ fn body(app: &mut LoopcraftApp, ui: &mut Ui, dialog: &mut Dialog) -> bool {
 
     // What every channel plays: the built-in synths, or the presets of a SoundFont for the file's
     // programs. Into a pattern adds notes only, and a host with no file dialog has no file to give.
-    let fonts = arranged && app.picker.is_some();
+    let fonts = arranged && app.can_pick_files();
     let at = rows.next(when(fonts), "SoundFont");
     let (choose, back) = at.split_left_right_at_x(at.right() - 100.0);
     let name = std::path::Path::new(&o.soundfont).file_name().map(|name| name.to_string_lossy().into_owned());
@@ -182,7 +182,7 @@ fn body(app: &mut LoopcraftApp, ui: &mut Ui, dialog: &mut Dialog) -> bool {
     // (A long file name is cut short to fit the button; the hint names it whole.)
     let caption = fitted(ui.ctx(), name.as_deref().unwrap_or("Built-in synths"), button.width() - 12.0);
     if widgets::text_button(app, when(fonts), "midiImport.soundfont", button, &caption, false, &hint)
-        && let Some(path) = app.pick(FileDialog::OpenSoundFont)
+        && let Some(path) = app.pick_or_start(FileDialog::OpenSoundFont, FileDialogTarget::MidiImportSoundFont)
     {
         o.soundfont = path;
     }
@@ -632,7 +632,7 @@ mod tests {
         assert_eq!(rig.app().notice, "MIDI import: left out 2 controller changes a pattern has no place for");
 
         // Added to the project by markers: two channels, a pattern and a clip from each marker on.
-        rig.h.state_mut().open_file(&path, "midi");
+        rig.h.state_mut().open_file_kind(&path, "midi");
         rig.frames(3);
         assert_eq!(rig.app().session.view.midi_import.as_ref().unwrap().options.mode, Mode::AppendChannels, "the project has notes now");
         rig.click("midiImport.patterns.markers");
@@ -645,7 +645,7 @@ mod tests {
         assert_eq!(session.project.markers.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Verse"]);
 
         // As a new project it replaces unsaved work only after asking; Cancel closes without a trace.
-        rig.h.state_mut().open_file(&path, "midi");
+        rig.h.state_mut().open_file_kind(&path, "midi");
         rig.frames(3);
         rig.click("midiImport.mode.new");
         rig.click("midiImport.go");
@@ -655,14 +655,14 @@ mod tests {
         assert_eq!((session.project.channels.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), session.song_mode), (vec!["Kick", "Lead"], true));
         // (Everything of the file came in: there is nothing to say.)
         assert!(rig.app().notice.is_empty(), "{}", rig.app().notice);
-        rig.h.state_mut().open_file(&path, "midi");
+        rig.h.state_mut().open_file_kind(&path, "midi");
         rig.frames(3);
         rig.click("midiImport.cancel");
         assert!(rig.app().session.view.midi_import.is_none() && !rig.has("midiImport.go") && rig.app().session.project.channels.len() == 2);
 
         // A file that is no MIDI file opens nothing and says why.
         std::fs::write(dir.join("not.mid"), b"nothing of the kind").unwrap();
-        rig.h.state_mut().open_file(dir.join("not.mid").to_str().unwrap(), "midi");
+        rig.h.state_mut().open_file_kind(dir.join("not.mid").to_str().unwrap(), "midi");
         assert!(rig.app().session.view.midi_import.is_none() && rig.app().status.contains("not a Standard MIDI File"), "{}", rig.app().status);
 
         // In the browser, a click on the file says in the hint bar what it holds and plays it

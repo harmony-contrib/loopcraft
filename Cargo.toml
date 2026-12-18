@@ -85,3 +85,16 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[patch.crates-io]
+ecolor = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+emath = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+epaint = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+epaint_default_fonts = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+egui = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+egui-winit = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+egui-wgpu = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+egui_glow = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+egui_kittest = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+eframe = { git = "https://github.com/richerfu/egui.git", rev = "688246f6b6c9da2f88286635ace2f874211b1b74" }
+winit = { git = "https://github.com/richerfu/winit.git", rev = "2faf8cbbad9b4f3e322923e7c153b8578279e4d0" }

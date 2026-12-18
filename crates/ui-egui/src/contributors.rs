@@ -20,10 +20,17 @@ pub(crate) fn show(app: &mut crate::LoopcraftApp, ui: &mut egui::Ui) {
         ui.label("Contributor credits unavailable");
         return;
     };
+    let mut open_url = None;
     egui::ScrollArea::vertical().max_height(ui.spacing().interact_size.y * 8.0).show(ui, |ui| {
         for account in &snapshot.contributors {
-            let profile = ui.hyperlink_to(format!("@{}", account.login), format!("https://github.com/{}", account.login));
+            let profile = ui.link(format!("@{}", account.login));
             app.register_in(ui, &format!("about.contributor.{}", account.login), profile.rect);
+            if profile.clicked() {
+                open_url = Some(format!("https://github.com/{}", account.login));
+            }
         }
     });
+    if let Some(url) = open_url {
+        app.open_url(ui.ctx(), &url);
+    }
 }

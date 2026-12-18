@@ -20,7 +20,7 @@ use loopcraft_project::{
 use serde_json::{Value, json};
 
 use crate::theme::{self as t, font, line};
-use crate::{FileDialog, LoopcraftApp, PluginTarget, mixer, pads, widgets};
+use crate::{FileDialog, FileDialogTarget, LoopcraftApp, PluginTarget, mixer, pads, widgets};
 use loopcraft_engine::userpresets;
 
 const CELL: egui::Vec2 = vec2(74.0, 76.0);
@@ -312,7 +312,7 @@ fn editor(app: &mut LoopcraftApp, ui: &mut Ui, project: &Project, target: Place,
     if filed {
         let wave = Rect::from_min_size(pos2(rect.left() + 6.0, top), vec2(rect.width() - 12.0, WAVE_H));
         // A host without a file picker (the web app) has no files to give an effect.
-        let pickable = app.picker.is_some();
+        let pickable = app.can_pick_files();
         let (what, a, tip) = match plugin.kind {
             PluginKind::SoundFont => ("SoundFont", "a SoundFont", "SoundFont: click to load an .sf2 file"),
             PluginKind::Convolution if pickable => (
@@ -376,7 +376,11 @@ fn editor(app: &mut LoopcraftApp, ui: &mut Ui, project: &Project, target: Place,
         let picked = if resp.secondary_clicked() && matches!(target, Place::Effect(..)) {
             Some(String::new())
         } else if resp.clicked() {
-            app.pick(FileDialog::ImportAudio)
+            let plugin_target = match target {
+                Place::Channel(i) => app.session.project.channels.get(i).map(|ch| PluginTarget::Channel(ch.id)),
+                Place::Effect(insert, slot) => Some(PluginTarget::Effect(insert, slot)),
+            };
+            plugin_target.and_then(|target| app.pick_or_start(FileDialog::ImportAudio, FileDialogTarget::PluginSample { target }))
         } else {
             None
         };
@@ -1064,12 +1068,6 @@ pub fn waveform_from(p: &egui::Painter, rect: Rect, buf: &Arc<AudioBuffer>, mirr
         let px = if mirrored { rect.right() - 1.0 - x as f32 } else { rect.left() + x as f32 };
         seen.contains(px).then(|| Shape::line_segment([pos2(px, y(*hi) - 0.5), pos2(px, y(*lo) + 0.5)], Stroke::new(1.0, t::LED())))
     }));
-}
-
-impl LoopcraftApp {
-    pub(crate) fn pick(&mut self, dialog: FileDialog) -> Option<String> {
-        self.picker.as_mut().and_then(|pick| pick(dialog))
-    }
 }
 
 #[cfg(test)]

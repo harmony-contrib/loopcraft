@@ -70,20 +70,10 @@ impl Rig {
         rig
     }
 
-    /// Runs `n` frames, feeding each the synthetic input that is due, as the app's
-    /// `raw_input_hook` does in a window (the harness does not call it). The events of a frame go
-    /// in together: handed to the harness one by one, each would get a frame of its own.
+    /// Runs `n` frames; `egui_kittest`'s `build_eframe` invokes `raw_input_hook` on every step,
+    /// feeding synthetic, paced, and clipboard input identically to a native window.
     pub fn frames(&mut self, n: usize) {
         for _ in 0..n {
-            // The batch as `raw_input_hook` hands it on: with the synthetic input, paced a release
-            // a frame, then the clipboard's keys with it.
-            let ctx = self.h.ctx.clone();
-            let mut events = std::mem::take(&mut self.h.input_mut().events);
-            let app = self.h.state_mut();
-            events.extend(app.take_synthetic_input());
-            let mut events = app.pace_input(events);
-            app.clipboard_input(&ctx, &mut events);
-            self.h.input_mut().events = events;
             self.h.step();
         }
     }

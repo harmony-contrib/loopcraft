@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::theme as t;
 use crate::widgets;
-use crate::{FileDialog, LoopcraftApp};
+use crate::{FileDialog, FileDialogTarget, LoopcraftApp};
 
 const SIZE: egui::Vec2 = vec2(500.0, 436.0 + 4.0 * ROW);
 const PAD: f32 = 12.0;
@@ -49,30 +49,28 @@ pub fn show(app: &mut LoopcraftApp, ctx: &egui::Context, workspace: Rect, frame:
 }
 
 /// Asks the host where to write and starts the export there. Returns whether it was started: a
-/// cancelled file dialog or an export that is refused (its reason is in the hint bar) keeps the
-/// dialog open.
+/// cancelled file dialog, a pending async host dialog, or an export that is refused (its reason is
+/// in the hint bar) keeps the dialog open.
 fn export(app: &mut LoopcraftApp, options: &RenderOptions) -> bool {
-    let Some(path) = pick_path(app, options.format, options.split) else { return false };
-    let mut params = json!(options);
-    if options.format == Format::Midi {
-        params["split"] = json!(Split::Single);
-    }
-    params["path"] = json!(path);
-    // (A MIDI file is written at once: there is nothing to render.)
-    params["background"] = json!(true);
-    app.exec("file.export", params).is_some()
+    let dialog = dialog_for(options.format, options.split);
+    let Some(path) = app.pick_or_start(dialog, FileDialogTarget::Export { options: *options, dialog }) else {
+        return false;
+    };
+    finish_export(app, options, dialog, path)
 }
 
-fn pick_path(app: &mut LoopcraftApp, format: Format, split: Split) -> Option<String> {
-    let dialog = match (format, split) {
+fn dialog_for(format: Format, split: Split) -> FileDialog {
+    match (format, split) {
         (Format::Midi, _) => FileDialog::ExportMidi,
         (Format::Wav, Split::Single) => FileDialog::ExportWav,
         (Format::Flac, Split::Single) => FileDialog::ExportFlac,
         (Format::Mp3, Split::Single) => FileDialog::ExportMp3,
         (Format::Ogg, Split::Single) => FileDialog::ExportOgg,
         _ => FileDialog::ExportFolder,
-    };
-    let mut path = app.picker.as_mut()?(dialog)?;
+    }
+}
+
+fn ensure_extension(mut path: String, format: Format, dialog: FileDialog) -> String {
     // A name typed without an extension gets the format's, as a saved project gets its own: not
     // every host's file dialog adds it.
     if dialog != FileDialog::ExportFolder && std::path::Path::new(&path).extension().is_none() {
@@ -85,13 +83,30 @@ fn pick_path(app: &mut LoopcraftApp, format: Format, split: Split) -> Option<Str
         };
         path = format!("{path}.{extension}");
     }
-    Some(path)
+    path
+}
+
+pub(crate) fn finish_export(app: &mut LoopcraftApp, options: &RenderOptions, dialog: FileDialog, path: String) -> bool {
+    let path = ensure_extension(path, options.format, dialog);
+    let mut params = json!(options);
+    if options.format == Format::Midi {
+        params["split"] = json!(Split::Single);
+    }
+    params["path"] = json!(path);
+    // (A MIDI file is written at once: there is nothing to render.)
+    params["background"] = json!(true);
+    app.exec("file.export", params).is_some()
 }
 
 pub(crate) fn piano_score(app: &mut LoopcraftApp) {
-    if let Some(path) = pick_path(app, Format::Midi, Split::Single) {
-        app.exec("file.exportMidi", json!({"path": path, "what": "channel"}));
+    if let Some(path) = app.pick_or_start(FileDialog::ExportMidi, FileDialogTarget::PianoScore) {
+        finish_piano_score(app, path);
     }
+}
+
+pub(crate) fn finish_piano_score(app: &mut LoopcraftApp, path: String) {
+    let path = ensure_extension(path, Format::Midi, FileDialog::ExportMidi);
+    app.exec("file.exportMidi", json!({"path": path, "what": "channel"}));
 }
 
 /// The rows of a dialog of options: a caption on the left, the control's rect on the right. Its

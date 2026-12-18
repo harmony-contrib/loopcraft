@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::theme::{self as t, font, line};
 use crate::widgets::Icon;
-use crate::{FileDialog, LoopcraftApp, PluginTarget, focus, widgets};
+use crate::{FileDialog, FileDialogTarget, LoopcraftApp, PluginTarget, focus, widgets};
 
 const FX_W: f32 = 190.0;
 /// The effect slots the rack shows at the least; it grows a row at a time up to [`MAX_EFFECTS`].
@@ -149,7 +149,7 @@ pub(crate) fn target_menu(app: &mut LoopcraftApp, ui: &Ui, id: &str, target: Val
 
 /// Mixer tracks were renumbered, or one took another's effects: the peaks held were other tracks'.
 /// (The open effect editors see to themselves: `plugin::show_windows`.)
-fn renumbered(app: &mut LoopcraftApp) {
+pub(crate) fn renumbered(app: &mut LoopcraftApp) {
     app.mixer.held.clear();
 }
 
@@ -511,12 +511,15 @@ fn head_menu(app: &mut LoopcraftApp, resp: &Response, i: usize) {
         app.exec("mixer.set", json!({"insert": i, "color": color}));
     }
     let Some((command, mut params)) = picked else { return };
+    let renumber = !matches!(command, "channel.set" | "mixer.set" | "mixer.saveState" | "mixer.soloRouted");
     // The state files are picked in the host's dialog; a programmatic call names its path.
     if let Some(dialog) = FileDialog::of_state(command) {
-        let Some(path) = app.pick(dialog) else { return };
+        let Some(path) = app.pick_or_start(dialog, FileDialogTarget::MixerState { command, params: params.clone(), renumber }) else {
+            return;
+        };
         params["path"] = json!(path);
     }
-    if !matches!(command, "channel.set" | "mixer.set" | "mixer.saveState" | "mixer.soloRouted") {
+    if renumber {
         renumbered(app);
     }
     app.exec(command, params);

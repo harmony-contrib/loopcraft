@@ -369,7 +369,7 @@ impl LoopcraftApp {
     /// Takes the file at `path` into the project by its kind (`library::kind_of`), opened in the
     /// browser or dropped on the window: a project opens, a MIDI file opens its import dialog, a
     /// SoundFont gets a player channel and audio a sampler.
-    pub(crate) fn open_file(&mut self, path: &str, kind: &str) {
+    pub(crate) fn open_file_kind(&mut self, path: &str, kind: &str) {
         let (command, params) = match kind {
             // Opening replaces the project: unsaved work is asked about first, as File ▸ Open does.
             "project" => return self.invoke_with("file.open", json!({"path": path})),
@@ -843,8 +843,8 @@ fn menu(app: &mut LoopcraftApp, resp: &egui::Response, node: &Node, favorite: bo
                 "soundfont" => &["Add as new channel"],
                 _ => &["Open"],
             };
-            // The web build has no file manager to show anything in.
-            [own, star, if cfg!(target_arch = "wasm32") { &[] } else { &[REVEAL] }].concat()
+            // Hosts without a file manager (web, or OpenHarmony without a reveal hook) omit reveal.
+            [own, star, if app.can_reveal_files() { &[REVEAL] } else { &[] }].concat()
         }
         // (The web build has no folders to write processed files into.)
         Kind::Dir { root, .. } => {
@@ -888,6 +888,7 @@ fn menu(app: &mut LoopcraftApp, resp: &egui::Response, node: &Node, favorite: bo
 }
 
 /// Opens the system file manager on a file, selected where the platform can do that.
+#[cfg(not(any(target_arch = "wasm32", target_env = "ohos")))]
 pub(crate) fn reveal(path: &str) -> std::io::Result<()> {
     // A test's state is its own, and the desktop is not part of it: nothing opens there.
     if loopcraft_engine::scope::isolated() {
@@ -907,6 +908,12 @@ pub(crate) fn reveal(path: &str) -> std::io::Result<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Hosts without a system desktop file manager (`wasm32`, OpenHarmony without a reveal hook).
+#[cfg(any(target_arch = "wasm32", target_env = "ohos"))]
+pub(crate) fn reveal(_path: &str) -> std::io::Result<()> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "file manager is not available on this platform"))
 }
 
 /// Reads a folder on disk into the tree; one that cannot be read closes.
@@ -937,15 +944,13 @@ fn file(app: &mut LoopcraftApp, st: &mut State, path: &str, kind: &str, act: Act
     match act {
         Act::Open | Act::Menu("Add as new channel" | "Import" | "Open") => {
             app.exec("browser.stopPreview", json!({}));
-            app.open_file(path, kind);
+            app.open_file_kind(path, kind);
         }
         Act::Menu("Load into selected channel") => {
             app.exec("channel.sample", json!({"path": path}));
         }
         Act::Menu(REVEAL) => {
-            if let Err(e) = reveal(path) {
-                app.status = format!("{REVEAL}: {e}");
-            }
+            app.reveal_file(path);
         }
         Act::Arrive | Act::Click | Act::Menu(_) if kind == "audio" || kind == "midi" => preview(app, st, path),
         _ => {}
@@ -1003,7 +1008,7 @@ fn apply(app: &mut LoopcraftApp, st: &mut State, node: &Node, act: Act) {
             }
         }
         (Kind::AddFolder, Act::Click | Act::Open) => {
-            if let Some(path) = app.pick(crate::FileDialog::ExportFolder) {
+            if let Some(path) = app.pick_or_start(crate::FileDialog::ExportFolder, crate::FileDialogTarget::BrowserFolder) {
                 app.exec("browser.addFolder", json!({"path": path}));
             }
         }
@@ -1217,7 +1222,7 @@ pub fn show(app: &mut LoopcraftApp, ui: &mut Ui, rect: Rect) {
             }
         }
         Some("addFolder") => {
-            if let Some(path) = app.pick(crate::FileDialog::ExportFolder) {
+            if let Some(path) = app.pick_or_start(crate::FileDialog::ExportFolder, crate::FileDialogTarget::BrowserFolder) {
                 app.exec("browser.addFolder", json!({"path": path}));
             }
         }
@@ -1307,14 +1312,13 @@ pub fn show(app: &mut LoopcraftApp, ui: &mut Ui, rect: Rect) {
         Some(Kind::File(path, _) | Kind::Dir { path, .. }) => Some(path.clone()),
         _ => None,
     };
-    if !cfg!(target_arch = "wasm32") {
+    if app.can_reveal_files() {
         let hint = "Show the selected file or folder in the file manager";
         let ink = if place.is_some() { t::TEXT_DIM() } else { t::TEXT_DIM().gamma_multiply(0.4) };
         if widgets::bare_button(app, ui, "browser.reveal", folder, widgets::Icon::Folder, false, ink, hint).clicked()
             && let Some(path) = &place
-            && let Err(e) = reveal(path)
         {
-            app.status = format!("{REVEAL}: {e}");
+            app.reveal_file(path);
         }
     }
     // A file on disk selected: the panel about it over the footer.

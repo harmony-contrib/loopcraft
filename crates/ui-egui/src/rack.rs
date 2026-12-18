@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::focus::Cell;
 use crate::theme as t;
 use crate::widgets::{self, Icon};
-use crate::{FileDialog, LoopcraftApp, PluginTarget, mixer};
+use crate::{FileDialog, FileDialogTarget, LoopcraftApp, PluginTarget, mixer};
 
 pub const WIDTH: f32 = 520.0;
 const ROW: f32 = 30.0;
@@ -622,13 +622,14 @@ pub fn show(app: &mut LoopcraftApp, ui: &mut Ui) {
                 app.exec("channel.select", json!({"channel": i}));
             }
             // The state files are picked in the host's dialog.
-            match FileDialog::of_state(command).map(|dialog| app.pick(dialog)) {
-                // The dialog was cancelled.
-                Some(None) => {}
-                picked => {
-                    if let Some(path) = picked.flatten() {
+            match FileDialog::of_state(command) {
+                Some(dialog) => {
+                    if let Some(path) = app.pick_or_start(dialog, FileDialogTarget::ChannelState { command, params: params.clone() }) {
                         params["path"] = json!(path);
+                        app.exec(command, params);
                     }
+                }
+                None => {
                     app.exec(command, params);
                 }
             }
@@ -944,9 +945,6 @@ mod tests {
             let (reply, replies) = std::sync::mpsc::channel();
             tx.send(ControlRequest::new(method, params, reply)).unwrap();
             for _ in 0..24 {
-                for event in h.state_mut().take_synthetic_input() {
-                    h.event(event);
-                }
                 h.step();
             }
             let reply = replies.try_recv().unwrap();

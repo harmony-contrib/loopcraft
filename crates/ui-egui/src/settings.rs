@@ -661,7 +661,8 @@ fn rescan(app: &mut LoopcraftApp, ui: &Ui, id: &str, rect: Rect) {
 fn audio(app: &mut LoopcraftApp, ui: &Ui, rows: &mut Rows, current: &Value) {
     let listed = listed(&mut app.settings);
     let (outputs, inputs) = (devices("System default", &listed[0]), devices("System default", &listed[1]));
-    choice(app, ui, "settings.audio.output", rows.next(ui, "Output device"), "output_device", current, &outputs, "The device LoopCraft plays through");
+    let output_hint = format!("The device {} plays through", app.display_name());
+    choice(app, ui, "settings.audio.output", rows.next(ui, "Output device"), "output_device", current, &outputs, &output_hint);
     choice(app, ui, "settings.audio.input", rows.next(ui, "Input device"), "input_device", current, &inputs, "The device audio is recorded from");
     let sizes = numbers(&[0, 64, 128, 256, 512, 1024, 2048, 4096], "Device default", "frames");
     choice(
@@ -693,7 +694,16 @@ fn audio(app: &mut LoopcraftApp, ui: &Ui, rows: &mut Rows, current: &Value) {
     widgets::lcd(&p, display, "", 11.0, t::TEXT(), Align2::LEFT_TOP);
     app.register("settings.audio.opened", display);
     let (text, color) = match (&app.settings.host, &app.settings.opened) {
-        (None, _) => ("This version of LoopCraft plays through the system's own output.\nAudio devices cannot be chosen here.".to_string(), t::TEXT_DIM()),
+        (None, _) => {
+            #[cfg(target_env = "ohos")]
+            let message = format!(
+                "Real-time audio output is not yet available in this OpenHarmony build of {}.\nYou can still compose, edit, and export audio/MIDI files.",
+                app.display_name()
+            );
+            #[cfg(not(target_env = "ohos"))]
+            let message = format!("This version of {} plays through the system's own output.\nAudio devices cannot be chosen here.", app.display_name());
+            (message, t::TEXT_DIM())
+        }
         (_, Some(Ok(opened))) => (opened.clone(), t::LED()),
         (_, Some(Err(e))) => (format!("No audio\n{e}"), t::RECORD()),
         (_, None) if app.settings.opening => ("Opening audio output…".to_string(), t::TEXT_DIM()),
@@ -1507,19 +1517,20 @@ mod tests {
         let mut app = LoopcraftApp::new(loopcraft_engine::Session::default());
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         // The keys the preferences take are this keyboard's, each by the one name a cell writes, so
-        // two spellings that differ are two different keys.
-        let names: Vec<&str> = Key::ALL.iter().map(|key| key.name()).collect();
+        // two spellings that differ are two different keys. (The forked egui adds dedicated Numpad*
+        // variants whose aliases still normalize to the base keys in `loopcraft-engine::prefs`.)
+        let names: Vec<&str> = Key::ALL.iter().map(|key| key.name()).filter(|name| !name.starts_with("Numpad")).collect();
         assert_eq!(prefs::KEYS, names.as_slice());
         for name in prefs::KEYS {
             assert_eq!(Key::from_name(name).map(Key::name), Some(*name));
         }
         // The other names this keyboard knows a key by are read as that key, as it reads them.
         for (alias, key) in prefs::KEY_ALIASES {
-            assert_eq!(Key::from_name(alias).map(Key::name), Some(*key), "{alias}");
+            if !alias.starts_with("Numpad") {
+                assert_eq!(Key::from_name(alias).map(Key::name), Some(*key), "{alias}");
+            }
         }
-        let forms = |name: &str| {
-            [name.to_lowercase(), name.to_uppercase(), format!("Key{name}"), format!("Digit{name}"), format!("Numpad{name}"), format!("Arrow{name}")]
-        };
+        let forms = |name: &str| [name.to_lowercase(), name.to_uppercase(), format!("Key{name}"), format!("Digit{name}"), format!("Arrow{name}")];
         for form in prefs::KEYS.iter().flat_map(|name| forms(name)) {
             assert_eq!(prefs::key_named(&form), Key::from_name(&form).map(Key::name), "{form}");
         }

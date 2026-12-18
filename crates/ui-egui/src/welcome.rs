@@ -88,7 +88,7 @@ fn go(app: &mut LoopcraftApp, ctx: &egui::Context, entry: &Entry) {
         Go::Recent(n, true) => app.invoke_with("file.recent", json!({"index": n})),
         // One that is gone is taken off the list, and the hint bar says so.
         Go::Recent(n, false) => drop(app.exec("file.recent", json!({"index": n}))),
-        Go::Link(url) => ctx.open_url(egui::OpenUrl::new_tab(*url)),
+        Go::Link(url) => app.open_url(ctx, url),
     }
     // A new project over one that is as new changes nothing, and is still what was asked for:
     // these always run their command, which leaves the hint bar clear when it went well.
@@ -143,7 +143,7 @@ pub fn show(app: &mut LoopcraftApp, ctx: &egui::Context, workspace: Rect, frame:
 fn body(app: &mut LoopcraftApp, ui: &mut Ui, columns: &[Vec<Entry>; 3], at: (usize, usize)) -> Option<(usize, usize)> {
     let area = pickers::well(ui, SIZE);
     let p = ui.painter().clone();
-    p.text(area.left_top(), Align2::LEFT_TOP, "LoopCraft", t::display(26.0), t::ACCENT());
+    p.text(area.left_top(), Align2::LEFT_TOP, app.display_name(), t::display(26.0), t::ACCENT());
     let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
     p.text(pos2(area.right(), area.top() + 10.0), Align2::RIGHT_TOP, version, t::font(12.0), t::TEXT_DIM());
 
@@ -185,7 +185,8 @@ fn body(app: &mut LoopcraftApp, ui: &mut Ui, columns: &[Vec<Entry>; 3], at: (usi
 
     let foot = Rect::from_min_max(pos2(area.left() + 6.0, area.bottom() - 20.0), area.max);
     let shown = json!({"show_welcome": prefs::welcome(false)});
-    settings::toggle(app, ui, "welcome.onStart", foot, "show_welcome", &shown, "Show this window when LoopCraft starts without a project");
+    let hint = format!("Show this window when {} starts without a project", app.display_name());
+    settings::toggle(app, ui, "welcome.onStart", foot, "show_welcome", &shown, &hint);
     widgets::label(&p, foot.with_min_x(foot.left() + 28.0), "Show welcome on start", 12.0, t::TEXT());
     clicked
 }

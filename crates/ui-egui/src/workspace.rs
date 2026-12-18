@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::theme as t;
 use crate::widgets::{self, LINE};
-use crate::{FileDialog, LoopcraftApp, browser, pickers};
+use crate::{FileDialog, FileDialogTarget, LoopcraftApp, browser, pickers};
 
 /// Height of a settings row, and the width its caption takes.
 const ROW: f32 = 30.0;
@@ -170,7 +170,7 @@ fn files(app: &mut LoopcraftApp, ui: &mut Ui, area: Rect) {
 
     let mut backup = row(&p, area, &mut y, "Backup folder");
     if widgets::text_button(app, ui, "files.backup.choose", cut(&mut backup, 64.0), "Choose…", false, "Keep the backups in another folder")
-        && let Some(path) = app.pick(FileDialog::ExportFolder)
+        && let Some(path) = app.pick_or_start(FileDialog::ExportFolder, FileDialogTarget::BackupFolder)
     {
         app.exec("options.set", json!({"backup_folder": path}));
     }
@@ -197,7 +197,7 @@ fn files(app: &mut LoopcraftApp, ui: &mut Ui, area: Rect) {
 
     let mut head = row(&p, area, &mut y, "Search folders");
     if widgets::text_button(app, ui, "files.folders.add", cut(&mut head, 92.0), "Add folder…", false, "Add a folder to the browser")
-        && let Some(path) = app.pick(FileDialog::ExportFolder)
+        && let Some(path) = app.pick_or_start(FileDialog::ExportFolder, FileDialogTarget::BrowserFolder)
     {
         app.exec("browser.addFolder", json!({"path": path}));
     }
@@ -272,7 +272,11 @@ fn installed_plugins(app: &mut LoopcraftApp, ui: &mut Ui, area: Rect) {
     widgets::label(ui.painter(), head, "Installed (CLAP and VST3)", 11.0, t::TEXT_DIM());
     ui.painter().text(head.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, "on offer", t::font(11.0), t::TEXT_DIM());
     if list.is_empty() {
-        widgets::label(ui.painter(), lines.with_max_y(lines.top() + LINE), "No installed plugins were found yet.", 12.0, t::TEXT_DIM());
+        #[cfg(target_env = "ohos")]
+        let empty = "External CLAP and VST3 plugins are not supported on OpenHarmony.";
+        #[cfg(not(target_env = "ohos"))]
+        let empty = "No installed plugins were found yet.";
+        widgets::label(ui.painter(), lines.with_max_y(lines.top() + LINE), empty, 12.0, t::TEXT_DIM());
     }
     widgets::list(app, ui, "plugins.installed", lines, list.len(), |app, ui, n, mut line| {
         let Some(found) = list.get(n) else { return };
@@ -320,7 +324,7 @@ fn installed_plugins(app: &mut LoopcraftApp, ui: &mut Ui, area: Rect) {
         "Add folder…",
         false,
         "Look for installed plugins in a folder of your own too",
-    ) && let Some(folder) = app.pick(crate::FileDialog::PluginFolder)
+    ) && let Some(folder) = app.pick_or_start(crate::FileDialog::PluginFolder, FileDialogTarget::PluginFolder)
         && app.exec("plugin.folders", json!({"add": folder})).is_some()
     {
         app.exec("plugin.rescan", json!({}));

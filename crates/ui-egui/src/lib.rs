@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 mod audioedit;
 mod autocurve;
 mod autoedit;
+mod branding;
 mod browser;
 mod composer;
 mod contributors;
@@ -50,6 +51,7 @@ mod recording;
 #[cfg(test)]
 mod rig;
 mod scripts;
+mod services;
 mod settings;
 mod surface;
 mod tempolane;
@@ -179,8 +181,10 @@ impl FileDialog {
 /// Supplied by the host (native dialogs on desktop); returns the chosen path.
 pub type FilePicker = Box<dyn FnMut(FileDialog) -> Option<String>>;
 
+pub use branding::Branding;
 pub use loopcraft_engine::recording::TakeFile;
 pub use recording::{InputInfo, Latency, Monitored};
+pub use services::{FileDialogAnswer, FileDialogRequest, Services};
 
 /// The system audio input, supplied by hosts that have one. `start` begins a take (opening the
 /// device if it is not open: the moment the system may ask the user for the microphone) into
@@ -604,7 +608,7 @@ enum Bound {
 }
 
 pub struct LoopcraftApp {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
     updates: updates::Updates,
     pub session: Session,
     pub(crate) drag: Option<Drag>,
@@ -637,7 +641,9 @@ pub struct LoopcraftApp {
     last_unhinted: Vec<usize>,
     /// The `ui.click` that waits for its control to be scrolled into sight.
     reveal: Option<control::Reveal>,
+    pub(crate) services: Services,
     picker: Option<FilePicker>,
+    pending_file_dialog: Option<PendingFileDialog>,
     /// The host window has no system frame: draw the window buttons and handle drag and resize.
     chrome: bool,
     styled: bool,
@@ -728,7 +734,7 @@ pub struct LoopcraftApp {
 
 impl LoopcraftApp {
     /// Show the last update's result once the native window begins drawing.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
     pub fn show_update_outcome_on_start(&mut self) {
         self.updates.startup();
     }
@@ -737,7 +743,7 @@ impl LoopcraftApp {
         #[cfg(test)]
         rig::scratch_data();
         LoopcraftApp {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
             updates: Default::default(),
             session,
             drag: None,
@@ -759,7 +765,9 @@ impl LoopcraftApp {
             unhinted: Vec::new(),
             last_unhinted: Vec::new(),
             reveal: None,
+            services: Services::default(),
             picker: None,
+            pending_file_dialog: None,
             chrome: false,
             styled: false,
             fonts_ready: false,
@@ -822,14 +830,27 @@ impl LoopcraftApp {
         }
     }
 
+    /// Creates the app with host-injected platform services (branding, async file dialogs,
+    /// external URL/file/clipboard hooks).
+    pub fn new_with_services(session: Session, services: Services) -> Self {
+        Self::new(session).with_services(services)
+    }
+
+    /// Attaches host-injected platform services (branding, async file dialogs, external hooks).
+    pub fn with_services(mut self, services: Services) -> Self {
+        self.services = services;
+        self
+    }
+
     pub fn with_control(mut self, rx: Receiver<ControlRequest>) -> Self {
         self.control = Some(rx);
         self
     }
 
     /// For hosts that open the window without decorations: LoopCraft draws its own title bar.
+    /// Ignored on OpenHarmony, where HarmonyOS provides the native window title bar.
     pub fn with_custom_chrome(mut self) -> Self {
-        self.chrome = true;
+        self.chrome = !cfg!(target_env = "ohos");
         self
     }
 
@@ -944,7 +965,7 @@ impl LoopcraftApp {
     fn record_audio(&mut self) {
         if self.session.record_audio && self.recorder.is_none() {
             self.exec("options.recordAudio", json!({"on": false}));
-            self.status = "Recording audio needs an audio input: it is not available in this version of LoopCraft".into();
+            self.status = format!("Recording audio needs an audio input: it is not available in this version of {}", self.display_name());
         }
         // A cancelled recording lets its take go, and its file with it.
         if std::mem::take(&mut self.session.live.cancelled)
@@ -1044,11 +1065,177 @@ impl LoopcraftApp {
     /// clipboard, and what is held is kept for the batch that waits ([`Self::clipboard_input`]).
     pub(crate) fn clipboard_after_frame(&mut self, ctx: &egui::Context) {
         if std::mem::take(&mut self.copied) {
-            ctx.copy_text(CLIPBOARD_TEXT.into());
+            self.copy_text(ctx, CLIPBOARD_TEXT.into());
         }
         self.clipboard_held = ctx.input(|i| i.modifiers);
         if self.input_waits() {
             ctx.request_repaint();
+        }
+    }
+
+    /// Whether the host can present file open/save/folder dialogs (synchronously or asynchronously).
+    pub(crate) fn can_pick_files(&self) -> bool {
+        self.services.file_dialog.is_some() || self.picker.is_some()
+    }
+
+    /// Whether "Show in file manager" is supported by this host.
+    pub(crate) fn can_reveal_files(&self) -> bool {
+        self.services.reveal_file.is_some() || !cfg!(any(target_arch = "wasm32", target_env = "ohos"))
+    }
+
+    /// Opens an external URL through the host hook when supplied, else through `egui::Context::open_url`.
+    pub(crate) fn open_url(&mut self, ctx: &egui::Context, url: &str) {
+        if let Some(open) = &self.services.open_url {
+            if let Err(error) = open(url) {
+                self.status = error;
+            }
+        } else {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+
+    /// Writes `text` to the clipboard through the host hook when supplied, else through `egui::Context::copy_text`.
+    pub(crate) fn copy_text(&mut self, ctx: &egui::Context, text: String) {
+        if let Some(copy) = &self.services.copy_text {
+            if let Err(error) = copy(&text) {
+                self.status = error;
+            }
+        } else {
+            ctx.copy_text(text);
+        }
+    }
+
+    /// Reveals `path` in the system file manager or via the host's `reveal_file` hook.
+    pub(crate) fn reveal_file(&mut self, path: &str) {
+        let result = if let Some(reveal) = &self.services.reveal_file {
+            reveal(std::path::Path::new(path))
+        } else {
+            browser::reveal(path).map_err(|error| error.to_string())
+        };
+        if let Err(error) = result {
+            self.status = format!("{}: {error}", browser::REVEAL);
+        }
+    }
+
+    /// Takes the file at `path` into the project: `.zip` loop packages open via `file.openZip`,
+    /// `.loopproj` projects prompt when dirty, MIDI files open the import dialog, SoundFonts add
+    /// a player channel, and audio files import as a sample.
+    pub fn open_file(&mut self, path: &std::path::Path) {
+        let text = path.to_string_lossy();
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
+            self.exec("file.openZip", json!({"path": text.as_ref()}));
+        } else {
+            self.open_file_kind(&text, loopcraft_engine::library::kind_of(path));
+        }
+    }
+
+    /// Picks a path synchronously (desktop `FilePicker`) or starts a non-blocking host dialog
+    /// (`Services::file_dialog`) whose answer will be applied to `target` in [`Self::poll_file_dialog`].
+    pub(crate) fn pick_or_start(&mut self, dialog: FileDialog, target: FileDialogTarget) -> Option<String> {
+        if let Some(open) = &self.services.file_dialog {
+            if self.pending_file_dialog.is_some() {
+                self.status = "A file dialog is already open.".into();
+                return None;
+            }
+            let rx = open(FileDialogRequest::from_dialog(dialog));
+            self.pending_file_dialog = Some(PendingFileDialog { rx, target });
+            return None;
+        }
+        self.picker.as_mut().and_then(|pick| pick(dialog))
+    }
+
+    /// Polls any pending asynchronous host file dialog and completes its target action on arrival.
+    pub(crate) fn poll_file_dialog(&mut self) {
+        let Some(pending) = self.pending_file_dialog.take() else { return };
+        match pending.rx.try_recv() {
+            Ok(Ok(Some(picked))) => {
+                let Some(path) = picked.to_str().map(str::to_owned) else {
+                    self.status = "The chosen file path is not valid UTF-8.".into();
+                    return;
+                };
+                match pending.target {
+                    FileDialogTarget::Invoke { id, mut params, after_save } => {
+                        params["path"] = json!(path);
+                        let ok = self.finish_invoke(&id, params);
+                        if ok && matches!(id.as_str(), "file.open" | "file.openZip") {
+                            self.session.view.welcome = false;
+                        }
+                        if let Some((then, then_params)) = after_save
+                            && !self.session.dirty
+                        {
+                            self.invoke_with(&then, then_params);
+                        }
+                    }
+                    FileDialogTarget::Export { options, dialog } => {
+                        if export::finish_export(self, &options, dialog, path) {
+                            self.session.view.export = None;
+                        }
+                    }
+                    FileDialogTarget::PianoScore => export::finish_piano_score(self, path),
+                    FileDialogTarget::PadLoad { channel, pad } => {
+                        self.exec("pads.load", json!({"channel": channel, "pad": pad, "path": path}));
+                    }
+                    FileDialogTarget::PluginSample { target } => match target {
+                        PluginTarget::Channel(channel_id) => {
+                            if let Some(index) = self.session.project.channels.iter().position(|ch| ch.id == channel_id) {
+                                self.exec("channel.sample", json!({"channel": index, "path": path}));
+                            }
+                        }
+                        PluginTarget::Effect(insert, slot) => {
+                            self.exec("mixer.effect", json!({"insert": insert, "slot": slot, "sample": path}));
+                        }
+                    },
+                    FileDialogTarget::MidiImportSoundFont => {
+                        if let Some(dialog) = self.session.view.midi_import.as_mut() {
+                            dialog.options.soundfont = path;
+                        }
+                    }
+                    FileDialogTarget::ChannelState { command, mut params } => {
+                        params["path"] = json!(path);
+                        self.exec(command, params);
+                    }
+                    FileDialogTarget::MixerState { command, mut params, renumber } => {
+                        params["path"] = json!(path);
+                        if renumber {
+                            mixer::renumbered(self);
+                        }
+                        self.exec(command, params);
+                    }
+                    FileDialogTarget::BackupFolder => {
+                        self.exec("options.set", json!({"backup_folder": path}));
+                    }
+                    FileDialogTarget::BrowserFolder => {
+                        self.exec("browser.addFolder", json!({"path": path}));
+                    }
+                    FileDialogTarget::PluginFolder => {
+                        if self.exec("plugin.folders", json!({"add": path})).is_some() {
+                            self.exec("plugin.rescan", json!({}));
+                        }
+                    }
+                    FileDialogTarget::AudioBatchOut => {
+                        if let Some(batch) = self.session.view.audio_editor.batch.as_mut() {
+                            batch.out = path;
+                        }
+                    }
+                }
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => self.status = error,
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.pending_file_dialog = Some(pending),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.status = "The file dialog closed without returning a file.".into(),
+        }
+    }
+
+    fn save_then(&mut self, then: String, params: Value) {
+        if self.session.path.is_none() && self.services.file_dialog.is_some() {
+            let _ =
+                self.pick_or_start(FileDialog::Save, FileDialogTarget::Invoke { id: "file.save".into(), params: json!({}), after_save: Some((then, params)) });
+            return;
+        }
+        self.invoke("file.save");
+        // A cancelled save dialog or a failed save leaves the project dirty: stay put.
+        if !self.session.dirty {
+            self.invoke_with(&then, params);
         }
     }
 
@@ -1298,12 +1485,19 @@ impl LoopcraftApp {
             _ => None,
         };
         if let Some(dialog) = dialog.filter(|_| params.get("path").is_none()) {
-            let Some(path) = self.pick(dialog) else { return };
+            let Some(path) = self.pick_or_start(dialog, FileDialogTarget::Invoke { id: id.to_string(), params: params.clone(), after_save: None }) else {
+                return;
+            };
             params["path"] = json!(path);
         }
+        self.finish_invoke(id, params);
+    }
+
+    fn finish_invoke(&mut self, id: &str, mut params: Value) -> bool {
         // A MIDI file is imported in more than one way: its dialog asks how, and runs this again with the answer.
         if let ("file.importMidi", None, Some(path)) = (id, params.get("mode"), params["path"].as_str()) {
-            return midiimport::open(self, path);
+            midiimport::open(self, path);
+            return self.status.is_empty();
         }
         // Clipboard commands act on the piano roll's selection (every note when nothing is selected).
         let on_selection = matches!(id, "edit.copy" | "edit.cut" | "note.duplicate");
@@ -1335,6 +1529,7 @@ impl LoopcraftApp {
             }
             _ => {}
         }
+        result.is_some()
     }
 
     /// Opens the one-line prompt; on Enter `command` runs with `params` plus the typed `name`.
@@ -1414,9 +1609,11 @@ impl LoopcraftApp {
                 ("Replace preset?", format!("You already have a preset called \"{}\".", params["name"].as_str().unwrap_or_default()), &["Replace", "Cancel"])
             }
             Confirm::Jobs(..) => ("Still rendering", "A render is still running in the background.".into(), &["Wait", "Cancel job", "Keep working"]),
-            Confirm::Recover => {
-                ("Recover your work?", "LoopCraft did not close cleanly last time. The work that was not saved has been kept.".into(), &["Recover", "Discard"])
-            }
+            Confirm::Recover => (
+                "Recover your work?",
+                format!("{} did not close cleanly last time. The work that was not saved has been kept.", self.display_name()),
+                &["Recover", "Discard"],
+            ),
         };
         let mut picked = None;
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0]).show(ctx, |ui| {
@@ -1450,11 +1647,7 @@ impl LoopcraftApp {
         match (confirm, picked) {
             (confirm, None) => self.confirm = Some(confirm),
             (Confirm::Unsaved(then, params), Some(0)) => {
-                self.invoke("file.save");
-                // A cancelled save dialog or a failed save leaves the project dirty: stay put.
-                if !self.session.dirty {
-                    self.invoke_with(&then, params);
-                }
+                self.save_then(then, params);
             }
             (Confirm::Unsaved(then, params), Some(1)) => {
                 self.confirmed = true;
@@ -1500,11 +1693,19 @@ impl LoopcraftApp {
             return;
         }
         let id = egui::Id::unique("about");
-        egui::Window::new("About LoopCraft").id(id).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
-            ctx,
-            |ui| {
-                ui.add_space(8.0);
-                ui.vertical_centered(|ui| {
+        let title = format!("About {}", self.display_name());
+        let branding = self.services.branding;
+        let mut open_link: Option<&'static str> = None;
+        egui::Window::new(title).id(id).open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.add_space(8.0);
+            ui.vertical_centered(|ui| {
+                if let Some(branding) = branding {
+                    branding.show_icon(ui, 48.0);
+                    ui.label(egui::RichText::new(branding.name).font(t::display(26.0)).color(t::ACCENT()));
+                    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                    ui.add_space(6.0);
+                    ui.label(branding.attribution);
+                } else {
                     ui.label(egui::RichText::new("LoopCraft").font(t::display(26.0)).color(t::ACCENT()));
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                     ui.add_space(6.0);
@@ -1515,40 +1716,40 @@ impl LoopcraftApp {
                         let link = ui.link(*label);
                         self.register(&format!("about.{id}"), link.rect);
                         if link.clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+                            open_link = Some(*url);
                         }
                     }
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new("MIT OR Apache-2.0. The lettering is Roboto Condensed (SIL OFL 1.1).").color(t::TEXT_DIM()).small());
-                    ui.add_space(8.0);
-                    // What a bug report needs: the version, the system, the audio engine and the size of the project.
-                    let (button, _) = ui.allocate_exact_size(vec2(150.0, 24.0), Sense::hover());
-                    let hint = "Copies the version, the system and the state of the audio engine, for a bug report";
-                    if widgets::text_button(self, ui, "about.diagnostics", button, "Copy diagnostics", false, hint)
-                        && let Some(report) = self.exec("help.diagnostics", json!({}))
-                    {
-                        ui.ctx().copy_text(serde_json::to_string_pretty(&report).unwrap_or_default());
-                        self.notice = "Diagnostics copied".into();
-                    }
-                });
-                let section = ui.collapsing("Contributors", |ui| crate::contributors::show(self, ui));
-                self.register("about.contributors", section.header_response.rect);
-            },
-        );
+                }
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("MIT OR Apache-2.0. The lettering is Roboto Condensed (SIL OFL 1.1).").color(t::TEXT_DIM()).small());
+                ui.add_space(8.0);
+                // What a bug report needs: the version, the system, the audio engine and the size of the project.
+                let (button, _) = ui.allocate_exact_size(vec2(150.0, 24.0), Sense::hover());
+                let hint = "Copies the version, the system and the state of the audio engine, for a bug report";
+                if widgets::text_button(self, ui, "about.diagnostics", button, "Copy diagnostics", false, hint)
+                    && let Some(report) = self.exec("help.diagnostics", json!({}))
+                {
+                    let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+                    self.copy_text(ui.ctx(), text);
+                    self.notice = "Diagnostics copied".into();
+                }
+            });
+            let section = ui.collapsing("Contributors", |ui| crate::contributors::show(self, ui));
+            self.register("about.contributors", section.header_response.rect);
+        });
+        if let Some(url) = open_link {
+            self.open_url(ctx, url);
+        }
         self.session.view.about = open && !self.escaped(ctx, id);
     }
 
     /// Files dropped on the window: packages open, and the rest does what it does out of the
     /// browser (a project opens, a MIDI file is imported, a SoundFont gets its player, audio a sampler).
     fn dropped_files(&mut self, ctx: &egui::Context) {
-        let paths: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).filter(|p| !p.is_empty()).collect());
+        let paths: Vec<std::path::PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         for path in paths {
-            let file = std::path::Path::new(&path);
-            if file.extension().and_then(|e| e.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
-                self.exec("file.openZip", json!({"path": path}));
-            } else {
-                self.open_file(&path, loopcraft_engine::library::kind_of(file));
-            }
+            self.open_file(&path);
         }
     }
 
@@ -1995,6 +2196,13 @@ impl LoopcraftApp {
     }
 
     fn begin_frame(&mut self, ctx: &egui::Context) {
+        self.poll_file_dialog();
+        if self.services.branding.is_some() {
+            let title = self.window_title();
+            if ctx.input(|input| input.viewport().title.as_deref() != Some(title.as_str())) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+            }
+        }
         self.now = ctx.input(|i| i.time);
         self.focus.begin(ctx);
         let wanted = self.session.view.theme;
@@ -2184,14 +2392,14 @@ impl LoopcraftApp {
                         });
                     }
                     if top == "Help" {
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
                         if widgets::menu_item(self, ui, "menu", "help.checkForUpdates", "Check for Updates…", true) {
                             self.updates.check(ui.ctx());
                             ui.close();
                         }
                         for (link, label, url) in LINKS {
                             if widgets::menu_item(self, ui, "menu", link, label, true) {
-                                ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+                                self.open_url(ui.ctx(), url);
                             }
                         }
                     }
@@ -2516,7 +2724,7 @@ impl LoopcraftApp {
                 let lit = on(self, id);
                 if widgets::icon_button(self, ui, id, row.key(), glyph, lit, t::KNOB_MARK(), &widgets::shortcut_hint(label, id)).clicked() {
                     match LINKS.iter().find(|link| link.0 == id) {
-                        Some((.., url)) => ctx.open_url(egui::OpenUrl::new_tab(*url)),
+                        Some((.., url)) => self.open_url(&ctx, url),
                         None => self.invoke(id),
                     }
                 }
@@ -3213,7 +3421,7 @@ impl LoopcraftApp {
 
 impl eframe::App for LoopcraftApp {
     fn on_exit(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
         self.updates.finish();
         // The window closed mid-take: the recording is still written to disk.
         self.end_take();
@@ -3239,7 +3447,7 @@ impl eframe::App for LoopcraftApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
         if self.updates.installing() {
             // Keep control commands from changing the saved document while files are replaced.
             // Once ready, retain macOS's application-quit path for the deferred restart.
@@ -3279,7 +3487,7 @@ impl eframe::App for LoopcraftApp {
             ui.ctx().request_repaint();
             return;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
         if self.updates.show(ui.ctx(), !self.session.dirty && !self.session.jobs.busy() && !self.transport.playing) {
             return;
         }
@@ -4576,8 +4784,28 @@ mod tests {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))]
 pub mod updates;
+
+pub(crate) enum FileDialogTarget {
+    Invoke { id: String, params: Value, after_save: Option<(String, Value)> },
+    Export { options: loopcraft_engine::package::RenderOptions, dialog: FileDialog },
+    PianoScore,
+    PadLoad { channel: usize, pad: usize },
+    PluginSample { target: PluginTarget },
+    MidiImportSoundFont,
+    ChannelState { command: &'static str, params: Value },
+    MixerState { command: &'static str, params: Value, renumber: bool },
+    BackupFolder,
+    BrowserFolder,
+    PluginFolder,
+    AudioBatchOut,
+}
+
+pub(crate) struct PendingFileDialog {
+    rx: Receiver<FileDialogAnswer>,
+    target: FileDialogTarget,
+}
 
 /// A frame capture for a `ui.screenshot`, as the window hands it to its [`egui::ScreenshotCallback`].
 pub(crate) type Capture = std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>>>;

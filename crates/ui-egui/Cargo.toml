@@ -9,11 +9,17 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["upstream-branding"]
+# Embedding hosts may exclude upstream trademark assets and branding defaults.
+upstream-branding = []
+
 [dependencies]
 loopcraft-dsp = { workspace = true }
 loopcraft-project = { workspace = true }
 # The one place a channel's notes become what it plays: the rack's lights follow it.
 loopcraft-audio = { workspace = true }
+loopcraft-audiofile = { workspace = true }
 loopcraft-engine = { workspace = true }
 craft-midi = { workspace = true }
 loopcraft-midi = { workspace = true }
@@ -36,10 +42,10 @@ craft-fonts-build = { workspace = true }
 [dev-dependencies]
 egui_kittest = { workspace = true, features = ["eframe", "wgpu"] }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))'.dependencies]
 eframe = { workspace = true, features = ["links"] }
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "19c7739dcc45458722cb2c3767f0cf9ea3f9e568" }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+[target.'cfg(all(not(target_arch = "wasm32"), not(target_env = "ohos")))'.dev-dependencies]
 # Unit tests need a Linux window backend without the desktop binary's feature unification.
 eframe = { workspace = true, features = ["x11"] }

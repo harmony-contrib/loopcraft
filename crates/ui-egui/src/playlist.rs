@@ -1880,13 +1880,14 @@ pub fn show(app: &mut LoopcraftApp, ui: &mut Ui) {
             app.exec("playlist.removeClips", json!({"clips": if group.contains(&i) { group } else { vec![i] }, "inSight": true}));
         }
     }
+    let primary_released = ui.input(|i| i.pointer.button_released(PointerButton::Primary));
     for (i, button) in menu_buttons {
-        let id = format!("playlist.clip{i}.menu");
+        let Some(new_i) = now_at(i) else { continue };
+        let id = format!("playlist.clip{}.menu", if primary_released { i } else { new_i });
         if widgets::hit(app, ui, &id, button, Sense::click(), "Clip menu: mute, duplicate, slice, make unique, group, consolidate to audio, select alike; an audio clip's gain, fades, pitch and stretch, crossfade, chop and strip silence")
             .clicked()
-            && let Some(i) = now_at(i)
         {
-            opened = Some((i, app.transport.tick as u32));
+            opened = Some((new_i, app.transport.tick as u32));
         }
     }
     for (i, out, handle) in fade_handles {
@@ -2350,9 +2351,6 @@ mod tests {
             let (reply, replies) = std::sync::mpsc::channel();
             tx.send(ControlRequest::new(method, params, reply)).unwrap();
             for _ in 0..24 {
-                for event in h.state_mut().take_synthetic_input() {
-                    h.event(event);
-                }
                 h.step();
             }
             let reply = replies.try_recv().unwrap();
@@ -2429,9 +2427,6 @@ mod tests {
             let (reply, replies) = std::sync::mpsc::channel();
             tx.send(ControlRequest::new(method, params, reply)).unwrap();
             for _ in 0..24 {
-                for event in h.state_mut().take_synthetic_input() {
-                    h.event(event);
-                }
                 h.step();
             }
             let reply = replies.try_recv().unwrap();
@@ -2664,14 +2659,12 @@ mod tests {
         // The whole stroke in one frame.
         let button = |pos, pressed| egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         let stroke = vec![egui::Event::PointerMoved(from), button(from, true), egui::Event::PointerMoved(to), button(to, false)];
-        let mut events = rig.h.state_mut().pace_input(stroke);
+        rig.h.input_mut().events.extend(stroke);
         loop {
-            rig.h.input_mut().events.extend(events);
             rig.h.step();
             if !rig.app().input_waits() {
                 break;
             }
-            events = rig.h.state_mut().pace_input(Vec::new());
         }
         rig.frames(3);
         undone(&mut rig);
@@ -2888,9 +2881,6 @@ mod tests {
             let (reply, replies) = std::sync::mpsc::channel();
             tx.send(ControlRequest::new(method, params, reply)).unwrap();
             for _ in 0..24 {
-                // (A frame's events together: the two clicks of a double-click stay close.)
-                let events = h.state_mut().take_synthetic_input();
-                h.input_mut().events.extend(events);
                 h.step();
             }
             let reply = replies.try_recv().unwrap();
